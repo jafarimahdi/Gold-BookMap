@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import pathlib
 import sys
 import time
 import shutil
@@ -2749,3 +2750,50 @@ def test_v6_bank_answers_are_never_nameless_again():
     assert m._frozen is True
     m.open_mirror("SELL", 3900.0, 3901.0, 3895.0, 0.01)
     assert [r for r in pen if r.get("act") == "OPEN"][-1]["reason"].startswith("hand frozen")
+
+
+# ---- the CRUMB-LAW (gates_statement v.2): the two notebooks must SHAKE HANDS, not just talk --
+def _gs():
+    sys.path.insert(0, str(HERE / "tools"))
+    import gates_statement
+    return gates_statement
+
+
+def test_statement_crumb_law_agreement_quiet_and_unwatched():
+    gs = _gs()
+    r = gs.reconcile([101, 102], [101, 102, 103])           # 103 may still be OPEN - not a crime
+    assert r["verdict"].startswith("AGREEMENT") and not r["unwatched"]
+    r = gs.reconcile([], [])                                  # a day with no money and no claims
+    assert r["verdict"].startswith("QUIET")
+    r = gs.reconcile([101], ["F2/GC:9"])                      # the +15.18 shape: bank closed,
+    assert r["unwatched"] == ["101"]                          # our book never spoke of it
+    assert r["verdict"].startswith("NOT-HEALTHY")
+    r = gs.reconcile([7], [])                                 # bank moved money, diary names none
+    assert r["verdict"].startswith("NOT-HEALTHY")
+    r = gs.reconcile(["101"], [101])                          # str-vs-int coexist (shadow books
+    assert r["verdict"].startswith("AGREEMENT")               # carry "F2/" strings, banks ints)
+
+def test_statement_reads_our_diary_counting_torn_pages():
+    import tempfile, json as _j
+    gs = _gs()
+    with tempfile.TemporaryDirectory() as td:
+        fp = pathlib.Path(td) / "d.jsonl"
+        fp.write_text("\n".join([
+            _j.dumps({"line_kind": "cycle"}),
+            _j.dumps({"line_kind": "order", "act": "OPEN", "ticket": 501}),
+            _j.dumps({"line_kind": "order", "act": "CLOSE", "ticket": 501}),
+            _j.dumps({"line_kind": "order", "act": "MODIFY", "ticket": 777}),
+            "{torn page, not json",
+        ]) + "\n", encoding="utf-8")
+        tickets, torn = gs.acts_from_diary(fp)
+        assert sorted(str(x) for x in tickets) == ["501", "501", "777"] and torn == 1
+        tickets, torn = gs.acts_from_diary(pathlib.Path(td) / "missing.jsonl")
+        assert tickets == [] and torn == -1                   # absent diary = NAMED, never silent
+
+def test_statement_stamp_and_no_door_for_money():
+    gs = _gs()
+    src = pathlib.Path(str(HERE / "tools" / "gates_statement.py")).read_text(encoding="utf-8")
+    assert gs.STAMP == "gates.statement.2026-11-29.2"
+    # the organ's own first law, made a TEST this time: no door to trade, not even one word.
+    body = src.split('"""', 2)[2]                             # strip the header (it may MENTION it)
+    assert "order_send" not in body, "the notebook must never grow a hand"

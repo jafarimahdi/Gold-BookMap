@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# grade_day v2 - one-command evening for factory 2 (owner order 2026-11-26: the nightly ritual
+# grade_day v2.1 - one-command evening for factory 2 (owner order 2026-11-26: the nightly ritual
 # is ONE line, forever). NEW FILE JUSTIFIED: the evening is a fixed ORDER of tools; a human
 # retyping them nightly is a typo waiting to grade the wrong day (law 102 family).
 # v2 (2026-11-28, the Thanksgiving parcel) changes the ORDER and adds an organ:
@@ -21,6 +21,7 @@ elif command -v python3 >/dev/null 2>&1; then PYBIN=python3
 else echo "[grade_day] NO PYTHON FOUND - tell the keeper"; exit 2; fi
 
 D="${1:-$(date +%F)}"
+DIARY_ARG="${2:-}"                 # v2.1: an explicit diary for the crumb-law (default lives in the tool)
 case "$D" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) ;; *) echo "[grade_day] bad date '$D' - use YYYY-MM-DD"; exit 2;; esac
 DS="${D//-/}"
 SBOX="data/gates_sandbox"
@@ -57,6 +58,10 @@ if [ -f "$DIARY" ]; then
 fi
 
 echo "[grade_day] the bank's own notebook (statement vs paper):"
-$PYBIN tools/gates_statement.py "$D" || true
+if [ -n "$DIARY_ARG" ]; then
+  $PYBIN tools/gates_statement.py "$D" "$DIARY_ARG" || true
+else
+  $PYBIN tools/gates_statement.py "$D" || true
+fi
 
 echo "[grade_day] done. paste me the VERDICT line from above."
