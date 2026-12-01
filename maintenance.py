@@ -29,6 +29,7 @@ from __future__ import annotations
 import csv
 import json
 import logging
+import os                                       # sweeper-v1: env dials for archive roots
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -157,30 +158,78 @@ def run_maintenance(force: bool = False) -> None:
         rotate_logs()
         trim_csvs()
         clean_recordings()
-        _clean_tick_archives()
+        deleted = sweep_old_archives()
+        if deleted:
+            logger.info("maintenance: swept %d old tape chunk(s)", len(deleted))
         _set_last_run(today)
     except Exception as exc:
         logger.warning("Maintenance failed (non-fatal): %s", exc)
 
 
-def _clean_tick_archives() -> None:
-    """v4.4.3: delete gzipped tick archives (data/archive/ticks_*.csv.gz)
-    older than NT_ARCHIVE_KEEP_DAYS days. Default 0 = keep forever — they
-    are the backtest record. Set e.g. 30 to keep one month of raw data."""
-    keep_days = float(getattr(config, "NT_ARCHIVE_KEEP_DAYS", 0) or 0)
-    if keep_days <= 0:
-        return
-    archive_dir = Path(config.DATA_DIR) / "archive"
-    if not archive_dir.exists():
-        return
-    cutoff = time.time() - keep_days * 86400.0
-    for gz in archive_dir.glob("ticks_*.csv.gz"):
-        try:
-            if gz.stat().st_mtime < cutoff:
-                gz.unlink()
-                logger.info("maintenance: deleted old tick archive %s", gz.name)
-        except OSError:
-            continue
+def _archive_roots() -> list:
+    """sweeper-v1 (LAW 127): the eyes write chunks beside THEMSELVES
+    (factory2_eyes.py -> <eyes dir>/data/archive), which is not necessarily
+    config.DATA_DIR/archive. Sweep both, de-duplicated. A third root can be
+    named with BOOKMAP_ARCHIVE_DIRS (os.pathsep-separated) for odd layouts."""
+    roots = []
+    extra = os.environ.get("BOOKMAP_ARCHIVE_DIRS", "").strip()
+    if extra:
+        roots.extend(Path(p.strip()) for p in extra.split(os.pathsep) if p.strip())
+    else:
+        roots.append(Path(__file__).resolve().parent / "data" / "archive")
+        roots.append(Path(config.DATA_DIR) / "archive")
+    seen, out = set(), []
+    for r in roots:
+        if r.is_dir() and str(r) not in seen:
+            seen.add(str(r))
+            out.append(r)
+    return out
+
+
+def sweep_old_archives() -> list:
+    """sweeper-v1 (LAW 127, owner 2026-12-01: "delete the data after one
+    month"): burn gzipped RAW-TAPE chunks older than the keep-window -
+    ticks_* by NT/BOOKMAP_ARCHIVE_KEEP_DAYS, mbo_* by BOOKMAP_MBO_ARCHIVE_
+    KEEP_DAYS (falls back to the ticks dial). Default 0 = keep forever.
+    ONLY tape re-cordings: diary coats, toll book and grades are NOT in
+    these patterns and C5 keeps them folded-forever. Returns deleted names."""
+    deleted = []
+    dials = [("ticks_*.csv.gz", "NT_ARCHIVE_KEEP_DAYS"),
+             ("ticks_*.csv.gz", "BOOKMAP_ARCHIVE_KEEP_DAYS"),
+             ("mbo_*.csv.gz", "BOOKMAP_MBO_ARCHIVE_KEEP_DAYS"),
+             ("mbo_*.csv.gz", "MBO_ARCHIVE_KEEP_DAYS")]
+    for root in _archive_roots():
+        for gz in sorted(root.glob("*.csv.gz")):
+            keep_days = 0.0
+            for pat, dial in dials:
+                if gz.match(pat):
+                    keep_days = float(getattr(config, dial, 0) or 0)
+                    if keep_days <= 0 and dial in ("BOOKMAP_MBO_ARCHIVE_KEEP_DAYS",
+                                                   "MBO_ARCHIVE_KEEP_DAYS"):
+                        keep_days = float(getattr(config, "NT_ARCHIVE_KEEP_DAYS", 0) or 0)
+                    break
+            else:
+                continue                     # not a tape chunk -> untouchable
+            if keep_days <= 0:
+                continue
+            try:
+                if gz.stat().st_mtime < time.time() - keep_days * 86400.0:
+                    gz.unlink()
+                    deleted.append(gz.name)
+                    logger.info("maintenance: deleted old tape archive %s", gz.name)
+            except OSError:
+                continue
+    return deleted
+
+
+def sweep_main() -> int:
+    """CLI:  python maintenance.py --sweep-only  - the broom alone, no state
+    file, no other trims (the referee's hermetic path)."""
+    logging.basicConfig(level=logging.INFO)
+    config.reload_env()
+    deleted = sweep_old_archives()
+    print("sweep-only: deleted %d old tape chunk(s)" % len(deleted))
+    return 0
 
 
 def report_sizes() -> Dict[str, int]:
@@ -197,9 +246,12 @@ def report_sizes() -> Dict[str, int]:
 
 if __name__ == "__main__":
     # manual run:  python maintenance.py  (force a cleanup now)
+    # broom alone: python maintenance.py --sweep-only
     import sys
     config.reload_env()
     logging.basicConfig(level=logging.INFO)
+    if "--sweep-only" in sys.argv:
+        raise SystemExit(sweep_main())
     run_maintenance(force=True)
     print("\nCurrent file sizes:")
     for name, size in sorted(report_sizes().items()):

@@ -18,6 +18,7 @@ hidden (law 5). Our diary is optional by the same law: no diary = the verdict sa
 usage:  python tools/gates_statement.py [YYYY-MM-DD] [diary.jsonl]
         (default day: today; default diary: data/gates_sandbox/gates_shadow_DAY.jsonl)
 """
+import gzip
 import json
 import sys
 import time
@@ -30,7 +31,7 @@ for _p in (str(HERE), str(ROOT)):                # as a script (LAW 112's lesson
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-STAMP = "gates.statement.2026-11-29.2"           # .2 = THE CRUMB-LAW: reconcile() + the verdict
+STAMP = "gates.statement.2026-12-01.6"           # .6 = MIXED-DAY TRUTH: soften needs NOTHING unwatched left
 
 
 def reconcile(bank_out_pos, act_tickets):
@@ -57,6 +58,67 @@ def reconcile(bank_out_pos, act_tickets):
     else:
         verdict = f"AGREEMENT - the bank's {len(bank)} closed coin(s) all appear in our book"
     return {"bank_out": len(bank), "ours": len(ours), "unwatched": unwatched, "verdict": verdict}
+
+
+
+
+
+
+def prior_diary_tickets(ddir, day, wanted, back_days=14):
+    """v.3 helper, PURE on (folder, day): read the diary notebooks of the PREVIOUS days
+    (raw or folded .gz coat - a finished day is usually folded) newest-first, and report
+    which wanted tickets they named and on which day. No broker, no clock - the sea of
+    torn pages, testable in a temp folder."""
+    want = {str(w) for w in wanted}
+    found_days, named = [], set()
+    a = datetime.strptime(day.replace("-", ""), "%Y%m%d")
+    for k in range(1, back_days + 1):
+        if not want:
+            break
+        pn = (a - timedelta(days=k)).strftime("%Y%m%d")
+        for cand in (Path(ddir) / f"gates_shadow_{pn}.jsonl",
+                     Path(ddir) / f"gates_shadow_{pn}.jsonl.gz"):
+            if not cand.exists():
+                continue
+            try:
+                fh = (gzip.open(cand, "rt", encoding="utf-8", errors="replace")
+                      if cand.suffix == ".gz" else
+                      open(cand, "r", encoding="utf-8", errors="replace"))
+                with fh as f:
+                    for ln in f:
+                        try:
+                            rec = json.loads(ln)
+                        except Exception:
+                            continue
+                        if rec.get("line_kind") == "order" and rec.get("ticket") is not None:
+                            t = str(rec["ticket"])
+                            if t in want:
+                                named.add(t)
+                                if pn not in found_days:
+                                    found_days.append(pn)
+            except OSError:
+                continue
+    return {"named": sorted(named), "days": found_days}
+
+
+def attribute_overnight(unwatched, prior_named):
+    """v.3, THE OVERNIGHT RULE - born the night 103925889 came home at the broker while the
+    hall slept (2026-12-01): a coin born YESTERDAY and buried TODAY is not automatically a
+    smuggler - the crumb-law read only TODAY's notebook, where a ticket opened on an earlier
+    day was never written. prior_named = tickets our diaries named on PREVIOUS days.
+    A match there means TORN PAGE (the finding moves to the tool's scope, not the shop's
+    conduct); no match anywhere means the wolf is real. The verdict word UNWATCHED is never
+    softened for a coin no notebook ever named - fail-closed stays the floor."""
+    prior = {str(x) for x in (prior_named or [])}
+    overnight = [u for u in (unwatched or []) if str(u) in prior]
+    still = [u for u in (unwatched or []) if str(u) not in prior]
+    return {"overnight": overnight, "unwatched": still}
+
+
+
+
+
+
 
 
 def acts_from_diary(path):
@@ -118,10 +180,33 @@ def main(day=None, diary=None):
         print(f"  [verdict] OUR notebook unreadable ({dpath}) - the match is SKIPPED, named not hidden")
         return 0
     r = reconcile([x.position_id for x in outs], tickets)
+    overnight = []
+    if r["unwatched"]:
+        pv = prior_diary_tickets(dpath.parent, day, r["unwatched"])
+        overnight = attribute_overnight(r["unwatched"], pv["named"])["overnight"]
+        if overnight:
+            r["unwatched"] = [u for u in r["unwatched"] if str(u) not in
+                              {str(x) for x in overnight}]
+            print(f"  [overnight] {', '.join(str(x) for x in overnight)}: ticket(s) NAMED in the "
+                  f"notebook(s) of {', '.join(pv['days']) or '?'} - torn page, not a crime; "
+                  f"the catch-up line lands in TODAY's diary when the organ syncs")
     tail = f" | torn lines in our diary: {torn}" if torn else ""
+    # v.6 THE MIXED-DAY TRUTH (self-caught at the certification ask, 12:3x): soften ONLY
+    # when the filter left NOTHING unwatched. v.5's bare `if overnight:` let a day holding
+    # one torn coin AND one true wolf print "all named" above its own FINDING. Fail-closed
+    # never broke (exit stayed 4) - but a headline that lies at a skimmer is still a lie.
+    verdict = r["verdict"]
+    if overnight and not r["unwatched"]:
+        verdict = (f"AGREEMENT (with torn page) - the bank's {r['bank_out']} closed coin(s) "
+                   f"are all named in our notebooks, {len(overnight)} of them on EARLIER days")
+    elif overnight and r["unwatched"]:
+        # v.6 mixed day: name ONLY the true wolves; the torn ones are already honored above.
+        verdict = (f"NOT-HEALTHY - {len(r['unwatched'])} coin(s) came home UNWATCHED: "
+                   f"{', '.join(str(u) for u in r['unwatched'])} "
+                   f"(+{len(overnight)} torn-page coin(s) named on EARLIER days - honored)")
     print(f"  [verdict] bank {r['bank_out']} closed vs our {r['ours']} ticket(s){tail}: "
-          f"{r['verdict']}   [{STAMP}]")
-    if r["unwatched"] or (r["bank_out"] and not r["ours"]):
+          f"{verdict}   [{STAMP}]")
+    if r["unwatched"] or (r["bank_out"] and not r["ours"] and not overnight):   # v.5
         print("  [verdict] THIS LINE IS THE FINDING - a graded day must not close HEALTHY "
               "while the two notebooks disagree (the +15.18 law, 2026-11-26)")
         return 4

@@ -39,7 +39,7 @@ for _p in (str(HERE), str(HERE / "tools")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-FACTORY2_VERSION = "factory2.2026-11-25.6"
+FACTORY2_VERSION = "factory2.2026-12-01.7"
 
 
 DATA_SANDBOX_NAME = "gates_sandbox"
@@ -613,6 +613,18 @@ def main(argv: Optional[List[str]] = None) -> int:
     if folded:
         print(f"[factory2] folded {len(folded)} finished diary day(s) (gzip, never trimmed)")
 
+    # sweeper-v1 (LAW 127, owner 2026-12-01): the one-month broom. run_maintenance()
+    # self-throttles to once a day (data/maintenance_state.json) and swallows its own
+    # errors; maintenance.py sweeps ONLY raw-tape chunks older than the .env keep-window
+    # (30 signed) - diary coats, toll book and grades are untouchable. MAINTENANCE_
+    # ENABLED=0 in .env turns the broom off instantly. The broom is a service, not an
+    # identity: the eyes/hall stamps deliberately do NOT move for it.
+    try:
+        import maintenance as _mnt
+        _mnt.run_maintenance()   # once-a-day throttle is the broom's own law
+    except Exception as _me:    # a jammed broom never stops the hall
+        print(f"[factory2] sweep: SKIPPED ({type(_me).__name__}: {_me})")
+
     if a.replay_jar:
         i = 0
         out: Dict[str, Any] = {}
@@ -639,7 +651,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     # demo / live share the same loop body, only the eyes differ
-    from step1_data_acquisition import DataAcquisition        # borrowed eyes
+    from factory2_eyes import DataAcquisition        # OWNED eyes - eyes-v1 (LAW 124)
     import config
     source = "demo" if a.demo else str(getattr(config, "DATA_SOURCE", "demo"))
     from step2_market_analysis import analyze_market
@@ -648,6 +660,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     import committee as _cap
     print(f"[factory2] spread cap in force: {_cap.MAX_SPREAD_PCT} % of price "
           f"(config MAX_SPREAD_PCT - one home since D5)")
+    from factory2_eyes import EYES_IDENTITY as _EID
+    print(f"[factory2] eyes: {_EID}")
     if a.hands_shadow or a.hands_demo:   # the CALLER hands the book - 12c's law holds
         _hands = __import__("tools.factory2_hands", fromlist=["cycle_hands"])
         shadow = {"cycle_hands": _hands.cycle_hands, "pos": None}

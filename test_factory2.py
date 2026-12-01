@@ -1716,7 +1716,7 @@ def test_l3_events_survives_the_tail_it_borrows():
     import gates_replay as gr
     try:
         import threading
-        import bookmap_bridge_provider as bbp
+        import factory2_eyes as bbp
     except Exception:                                   # bare meadow, no bridge
         return
     tail = bbp._MboTail.__new__(bbp._MboTail)
@@ -2793,7 +2793,178 @@ def test_statement_reads_our_diary_counting_torn_pages():
 def test_statement_stamp_and_no_door_for_money():
     gs = _gs()
     src = pathlib.Path(str(HERE / "tools" / "gates_statement.py")).read_text(encoding="utf-8")
-    assert gs.STAMP == "gates.statement.2026-11-29.2"
+    assert gs.STAMP == "gates.statement.2026-12-01.3"   # .3 = the OVERNIGHT RULE
     # the organ's own first law, made a TEST this time: no door to trade, not even one word.
     body = src.split('"""', 2)[2]                             # strip the header (it may MENTION it)
     assert "order_send" not in body, "the notebook must never grow a hand"
+
+
+# ---- parcel eyes-v1 (2026-12-01): Room A owns its eyes - LAW 124 ------------- #
+def test_the_hall_no_longer_borrows_the_step1_wrapper():
+    """Ownership is a fact about imports, not a caption: the live loop must
+    reach its eyes through factory2_eyes, and the old wrapper name must be gone
+    from the halls source."""
+    src = (HERE / "factory2_gates.py").read_text(encoding="utf-8")
+    assert "from factory2_eyes import DataAcquisition" in src, \
+        "the hall does not import the owned eyes - eyes-v1 did not land"
+    assert "from step1_data_acquisition import" not in src, \
+        "the hall still names the old wrapper - the divorce is incomplete"
+
+
+def test_eyes_identity_and_parser_parity():
+    """A fork that diverges on TIME is a new robot, not a deed transfer: the
+    owned eyes must stamp themselves AND answer identically to the old parser
+    on every shape of tape timestamp (law 112 family: copy the WHOLE organ)."""
+    import factory2_eyes as eyes
+    assert str(eyes.EYES_IDENTITY).startswith("eyes.factory2."), "eyes stamp missing"
+    import bookmap_bridge_provider as old
+    for raw in ("2026-11-30T14:45:01.123", "2026-11-30 14:45:01", "not-a-time"):
+        a, b = eyes._parse_ts(raw), old._parse_ts(raw)
+        assert (a is None) == (b is None), f"parity broke on None for {raw!r}"
+        if a is not None:
+            assert a.isoformat() == b.isoformat(), f"parity broke for {raw!r}"
+
+
+def test_sea_parser_note_names_the_owned_eyes():
+    """The sea prints WHICH clock it sails by; after the transfer that note
+    must name the owned module, or tomorrows reader chases the wrong file."""
+    sys.path.insert(0, str(HERE / "tools"))
+    import gates_replay as gr
+    keep = gr._line_epoch
+    try:
+        note = gr.set_ts_parser()
+        assert note == "ts:factory2_eyes._parse_ts", f"sea still cites: {note}"
+    finally:
+        gr._line_epoch = keep
+
+
+# --------------------------------------------------------------------------- #
+# sweeper-v1 (LAW 127, owner 2026-12-01 04:5x: "delete the data after one
+# month and we don't keep old data"). The broom burns ONLY raw-tape chunks;
+# the diary drawer is under C5 (folded, never trimmed) and must come out of
+# every sweep exactly as it went in. Hermetic: temp roots, env dials only.
+# --------------------------------------------------------------------------- #
+
+def _sweep(tmp, keep_ticks, keep_mbo, eyes_env):
+    # HERMETIC by construction: the house .env-loader is override=True (config.py
+    # _load_dotenv: the .env file BEATS os.environ - design, comment at :209).
+    # So a repo .env could silently re-dial our knobs. We seal it: a SANDBOX dir
+    # with its own config.py + maintenance.py + .env carrying ONLY our dials.
+    import shutil as _sh
+    _sh.copy(HERE / "maintenance.py", tmp / "maintenance.py")
+    _sh.copy(HERE / "config.py", tmp / "config.py")
+    lines = []
+    if keep_ticks is not None:
+        lines.append(f"NT_ARCHIVE_KEEP_DAYS={keep_ticks}")
+    if keep_mbo is not None:
+        lines.append(f"BOOKMAP_MBO_ARCHIVE_KEEP_DAYS={keep_mbo}")
+    (tmp / ".env").write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+    script = tmp / "sweep_driver.py"
+    script.write_text(
+        "import sys\n"
+        "sys.path.insert(0, %r)\n"
+        "import maintenance\n"
+        "print('DELETED:', ','.join(sorted(maintenance.sweep_old_archives())))\n"
+        % str(tmp))
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("NT_ARCHIVE_KEEP_DAYS", "BOOKMAP_ARCHIVE_KEEP_DAYS",
+                        "BOOKMAP_MBO_ARCHIVE_KEEP_DAYS", "MBO_ARCHIVE_KEEP_DAYS",
+                        "BOOKMAP_ARCHIVE_DIRS")}
+    env["BOOKMAP_ARCHIVE_DIRS"] = str(tmp)       # single temp root (eyes_env reserved
+    env["EYES_DIR_ENV"] = "1" if eyes_env else "0"  # for a future second-root test)
+    r = subprocess.run([sys.executable, str(script)], capture_output=True,
+                       text=True, timeout=120, cwd=str(tmp), env=env)
+    assert r.returncode == 0, r.stdout[-400:] + r.stderr[-400:]
+    line = [ln for ln in r.stdout.splitlines() if ln.startswith("DELETED:")]
+    assert line, r.stdout[-400:]
+    return line[0].split("DELETED:", 1)[1].strip()
+
+
+def test_sweeper_v1_broom_burns_tape_never_diary():
+    import time as _t
+    tmp = Path(tempfile.mkdtemp(prefix="sweep_v1_"))
+    try:
+        old, fresh = _t.time() - 45 * 86400, _t.time() - 2 * 86400
+        files = {"ticks_20261010_010101.csv.gz": old,      # ticks, 45d -> burn
+                 "ticks_20261128_010101.csv.gz": fresh,    # ticks, 2d -> spared
+                 "mbo_20261010_010101.csv.gz": old,        # mbo, 45d -> burn (new glob)
+                 "mbo_20261128_010101.csv.gz": fresh,
+                 "gates_shadow_20261010.jsonl.gz": old,    # DIARY COAT, 45d -> untouchable
+                 "mystery_20261010.csv.gz": old}           # not a tape chunk -> untouchable
+        for name, when in files.items():
+            p = tmp / name
+            p.write_bytes(b"x")
+            os.utime(p, (when, when))
+        # FIRST: the fail-closed default - dials at 0, everything stays.
+        _sweep(tmp, 0, 0, False)
+        assert (tmp / "ticks_20261010_010101.csv.gz").exists(), \
+            "keep_days=0 burned anyway - fail-closed broken"
+        assert (tmp / "mbo_20261010_010101.csv.gz").exists()
+        # THEN: sign the 30-day law and the burn is surgical.
+        got = sorted(n for n in _sweep(tmp, 30, 30, True).split(",") if n)
+        assert got == ["mbo_20261010_010101.csv.gz", "ticks_20261010_010101.csv.gz"], got
+        assert (tmp / "gates_shadow_20261010.jsonl.gz").exists(), \
+            "the broom touched a folded diary - C5 violated"
+        assert (tmp / "mystery_20261010.csv.gz").exists(), "broom ate a non-tape file"
+        assert (tmp / "ticks_20261128_010101.csv.gz").exists()
+        assert (tmp / "mbo_20261128_010101.csv.gz").exists()
+        # mbo's OWN dial governs it: UNSET -> fall back to the ticks dial (30) ->
+        # a 45-day mbo burns; NT=90 -> the 45-day mbo is SPARED (proves it read
+        # BOOKMAP_MBO_ARCHIVE_KEEP_DAYS=90, not the fallback, not NT).
+        (tmp / "mbo_20261011_010101.csv.gz").write_bytes(b"y")
+        os.utime(tmp / "mbo_20261011_010101.csv.gz", (old, old))
+        _sweep(tmp, 30, None, False)
+        assert not (tmp / "mbo_20261011_010101.csv.gz").exists(), \
+            "mbo fallback to the ticks dial failed - the pile would grow silently"
+        (tmp / "mbo_20261012_010101.csv.gz").write_bytes(b"y")
+        os.utime(tmp / "mbo_20261012_010101.csv.gz", (old, old))
+        _sweep(tmp, 90, 90, False)
+        assert (tmp / "mbo_20261012_010101.csv.gz").exists(), \
+            "the 90-day window was ignored - mbo burned under the wrong dial"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def test_sweeper_v1_hall_boots_the_broom_after_the_fold():
+    src = (HERE / "factory2_gates.py").read_text(encoding="utf-8")
+    assert "run_maintenance()" in src, "the hall does not call the broom"
+    assert src.index("fold_day(dd)") < src.index("run_maintenance()"), \
+        "the broom must follow the fold at boot (day's diary folded FIRST, then sweep)"
+    assert "sweep: SKIPPED" in src, "a jammed broom must be LOUD and non-fatal, not silent"
+
+
+def test_statement_v3_overnight_rule():
+    """103925889 night-test (2026-12-01): a coin the bank buried today but our EARLIER
+    notebook named is a torn page, not a wolf; a coin no notebook ever named stays loud."""
+    gs = _gs()
+    r = gs.attribute_overnight(["103925889", "66"], ["103925889", "F2/GC:9"])
+    assert r["overnight"] == ["103925889"] and r["unwatched"] == ["66"], r
+    r2 = gs.attribute_overnight([], ["x"])
+    assert r2 == {"overnight": [], "unwatched": []}
+    assert all(str(u) not in r2["overnight"] for u in r2["unwatched"])
+    src = pathlib.Path(str(HERE / "tools" / "gates_statement.py")).read_text(encoding="utf-8")
+    body = src.split('"""', 2)[2]
+    i = body.index("def main(")
+    assert "attribute_overnight(" in body[i:], "main() must APPLY the overnight rule, not carry it dead"
+    assert "prior_diary_tickets(" in body[i:], "main() must SEARCH the prior notebooks, not guess"
+
+
+def test_statement_v3_prior_diary_search_reads_coats():
+    """the back-search, hermetic: raw diary, FOLDED .gz coat, a torn page in the middle -
+    it must find the ticket's birth-day and name it, in either garment."""
+    import gzip as _gz, json as _j, tempfile as _tf
+    gs = _gs()
+    from datetime import datetime as _dt, timedelta as _td
+    with _tf.TemporaryDirectory() as td:
+        today = _dt.now()
+        d1 = (today - _td(days=1)).strftime("%Y%m%d")
+        d2 = (today - _td(days=2)).strftime("%Y%m%d")
+        (Path(td) / f"gates_shadow_{d1}.jsonl").write_text(
+            _j.dumps({"line_kind": "cycle"}) + "\n" + "not json at all\n", encoding="utf-8")
+        (Path(td) / f"gates_shadow_{d2}.jsonl.gz").write_bytes(_gz.compress(
+            (_j.dumps({"line_kind": "order", "act": "OPEN", "ticket": 103925889}) + "\n").encode()))
+        r = gs.prior_diary_tickets(td, today.strftime("%Y-%m-%d"), ["103925889", "42"])
+        assert r["named"] == ["103925889"], r
+        assert r["days"] == [d2], r
+        r0 = gs.prior_diary_tickets(td, today.strftime("%Y-%m-%d"), ["42"])
+        assert r0 == {"named": [], "days": []}, r0

@@ -371,7 +371,7 @@ def set_ts_parser():
     """Prefer the bridge's own parser when it is importable (identical semantics)."""
     global _line_epoch
     try:
-        import bookmap_bridge_provider as bbp
+        import factory2_eyes as bbp   # OWNED eyes - eyes-v1
         _orig = bbp._parse_ts
 
         def _via_bridge(line: str) -> Optional[float]:
@@ -381,7 +381,7 @@ def set_ts_parser():
             dt = _orig(line[:comma])
             return None if dt is None else float(dt.timestamp())
         _line_epoch = _via_bridge
-        return "ts:bookmap_bridge_provider._parse_ts"
+        return "ts:factory2_eyes._parse_ts"
     except Exception:
         return _TS_LOCAL_NOTE
 
@@ -784,7 +784,7 @@ def replay_day(day_str: str, every_s: int, window: str, prewarm_min: int,
                f"file(s), fed only to _MboTail")
     if depth_on or mbo_rows:
         try:
-            import bookmap_bridge_provider as bbp        # borrowed, read-only
+            import factory2_eyes as bbp        # OWNED eyes (v1), read-only here
             import threading as _th
             if depth_on:
                 tail = bbp._BridgeTail.__new__(bbp._BridgeTail)
