@@ -2398,6 +2398,17 @@ class _Cfg:
     MT5_CLOSE_VERIFY_SECONDS = 0.05
     LOT_SIZE, MAX_LOT_SIZE = 0.1, 1.0
     MT5_SYMBOL, ALLOW_LIVE_TRADING = "XAUUSD", False
+    # LAW 181: the ONLY sanctioned attach. Mirrors real config.mt5_initialize: path always,
+    # login/password only if set. A fixture without this now fails the same way a bare
+    # mt5.initialize() fails on his box - which is the point.
+    MT5_TERMINAL_PATH = r"C:\Program Files\Pepperstone MetaTrader 5\terminal64.exe"
+    MT5_LOGIN = MT5_PASSWORD = MT5_SERVER = None
+    def mt5_initialize(self, mt5):
+        kw = {"path": self.MT5_TERMINAL_PATH}
+        if self.MT5_LOGIN:
+            kw.update(login=int(self.MT5_LOGIN), password=self.MT5_PASSWORD,
+                      server=self.MT5_SERVER)
+        return mt5.initialize(**kw)
 
 def _mirror(mode=0, cfg=None):
     import tools.factory2_exec as fx

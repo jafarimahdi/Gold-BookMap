@@ -228,7 +228,15 @@ class DemoMirror:
         """Connect and PROVE this is a demo world. Any proof missing -> ExecRefused."""
         mt5 = self._m()
         cfg = self._cfg
-        ok = cfg.mt5_initialize(mt5) if hasattr(cfg, "mt5_initialize") else mt5.initialize()
+        # callable, not hasattr: a config that carries mt5_initialize = None (not configured)
+        # passes hasattr and then dies in TypeError, which is indistinguishable from a crash.
+        if not callable(getattr(cfg, "mt5_initialize", None)):
+            # LAW 181: his box has FIVE terminal data folders. An UNPINNED attach lets the OS
+            # choose which terminal we arm, and "armed the wrong demo" is not a smaller error
+            # than "did not arm" - it is the error where the number looks right. Refuse, by name.
+            raise ExecRefused("no config.mt5_initialize - refusing to attach UNPINNED on a "
+                              "multi-terminal box (LAW 181); pin MT5_TERMINAL_PATH in config/.env")
+        ok = cfg.mt5_initialize(mt5)
         if not ok:
             raise ExecRefused(f"mt5.initialize failed: {mt5.last_error()!r}")
         acc = mt5.account_info()
@@ -374,13 +382,48 @@ class DemoMirror:
         buy = str(side).upper() == "BUY"
         t = getattr(mt5, "ORDER_TYPE_BUY", 0) if buy else getattr(mt5, "ORDER_TYPE_SELL", 1)
         px = float(price or 0.0) or self._px(buy)
+        # ---- ROPE v.7 (2026-12-03): the ladder must be anchored at the price we can be FILLED at.
+        # `:179 _mp` already knows the rope exists - "a rope tied in eye-numbers sat 0.87 from the
+        # bank's true entry. Never again." But `_basis` is MEASURED only after the fill (`:405`) and
+        # `_new_trade()` zeroes it at every new open (`:188`), so on the FIRST knock the rope's length
+        # was 0.0 and the eye's ladder reached the broker whole. On 2026-12-03 that killed ticket
+        # 104625168 in ONE beat (tp 3667.47 vs a fill of 3667.35) - the only ticket with attempts:1,
+        # i.e. the only one the bank accepted first time - while its three attempts:2 siblings lived
+        # 15 minutes because a REJECTED send made `_send` re-quote and slide the bracket by the gap
+        # (`:343-347`). Safety must not live in a failure path: measure the gap BEFORE we send.
+        bank_px = self._px(buy)
+        gap = round(bank_px - px, 6) if bank_px > 0 else 0.0
+        # A BID/ASK SPREAD IS NOT A FRAME GAP. The spread is the price of crossing, and we have
+        # always paid it; a spread never means "we are looking at another venue's ruler". So the
+        # re-anchor engages only when the two NUMBERS differ by more than ROPE_MIN golds, and the
+        # ladder stays exactly as the paper wrote it for everything smaller. `_mp` keeps mapping by
+        # `basis` afterwards, which is the whole point: one number, one rope, no surprise edits to
+        # brackets the shop did not ask for.
+        if abs(gap) < float(getattr(self._cfg, "ROPE_MIN", 1.0) or 1.0):
+            bank_px, gap = 0.0, 0.0        # inert: the whole block below steps aside
         req = {"action": getattr(mt5, "TRADE_ACTION_DEAL", 1), "symbol": self.symbol,
                "volume": self._round_vol(volume or self.lot), "type": t, "price": self._q(px),
                "sl": self._mp(sl), "tp": self._mp(tp), "magic": MAGIC,
                "type_time": getattr(mt5, "ORDER_TIME_GTC", 0),
                "type_filling": self._filling(mt5, getattr(mt5, "symbol_info", lambda s: None)(self.symbol)),
                "comment": OURS_COMMENT + "live"}
-        result, bucket, reason, attempts = self._send(req)
+        bucket, reason, attempts = "OK", "", 0
+        if bank_px > 0:                            # a dead tick is NOT a licence to guess: no quote, no map
+            bmax = float(getattr(self._cfg, "BASIS_MAX", 50.0) or 50.0)
+            if abs(gap) > bmax:
+                bucket, reason = "REFUSED", (f"BASIS_MAX: the two quotes are {abs(gap):.2f} apart "
+                                             f"(cap {bmax:.2f}) - the bracket could not be mapped safely")
+                result = None
+            else:
+                dsl = float(sl or 0.0) - px if sl else 0.0        # the ladder's own DISTANCES,
+                dtp = px - float(tp or 0.0) if tp else 0.0        # measured from the EYE, kept sacred
+                req.update({"price": self._q(bank_px),
+                            "sl": self._q(bank_px + dsl) if sl else 0.0,
+                            "tp": self._q(bank_px - dtp) if tp else 0.0})
+                self._basis, self._eye_px = gap, float(px)   # pin the rope NOW, not after the fill
+                result, bucket, reason, attempts = self._send(req)
+        else:
+            result, bucket, reason, attempts = self._send(req)
         if bucket not in ("OK", "PARTIAL", "PLACED"):
             self._note({"act": "OPEN", "bucket": bucket, "attempts": attempts,
                         "retcode": self._rc(result),
@@ -392,12 +435,21 @@ class DemoMirror:
             self.held = ticket
             self._new_trade()
             bp = self._live().get(ticket)
-            bank_px = float(getattr(bp, "price_open", 0.0) or 0.0) if bp is not None else 0.0
-            if bank_px > 0 and px > 0:
-                self._basis, self._eye_px = round(bank_px - px, 6), float(px)   # the delta, MEASURED
+            fill_px = float(getattr(bp, "price_open", 0.0) or 0.0) if bp is not None else 0.0
+            if fill_px > 0 and px > 0:
+                # v.7: the rope stays pinned to the QUOTE WE SENT (`gap`), so modify_sl:468 and
+                # sync keep translating by the SAME number the order was built on. Slippage is
+                # booked, visible, and NOT folded into the mapping - a fill 3c from our quote must
+                # not silently re-anchor every later repair. If we had no quote (the `_send`-only
+                # path), fall back to the old measured-vs-fill basis so nothing regresses.
+                if not self._basis:
+                    self._basis, self._eye_px = round(fill_px - px, 6), float(px)
+                else:
+                    self._eye_px = float(px)
             self._note({"act": "OPEN", "bucket": bucket, "proof": "SEEN-AT-BROKER",
                         "ticket": ticket, "side": "BUY" if buy else "SELL",
                         "px": req["price"], "sl": req["sl"], "tp": req["tp"],
+                        "px_eye": self._q(px), "gap": gap,     # BOTH frames: the Book can now be audited
                         "vol": req["volume"], "attempts": attempts,
                         **({"px_bank": self._q(bank_px), "basis": round(self._basis, self._dg() + 1)}
                            if bank_px > 0 else {})})
