@@ -2804,7 +2804,7 @@ def test_statement_reads_our_diary_counting_torn_pages():
 def test_statement_stamp_and_no_door_for_money():
     gs = _gs()
     src = pathlib.Path(str(HERE / "tools" / "gates_statement.py")).read_text(encoding="utf-8")
-    assert gs.STAMP == "gates.statement.2026-12-01.3"   # .3 = the OVERNIGHT RULE
+    assert gs.STAMP == "gates.statement.2026-12-01.6"   # .6 = the OVERNIGHT RULE   (bumped from .3 by stamp.py)
     # the organ's own first law, made a TEST this time: no door to trade, not even one word.
     body = src.split('"""', 2)[2]                             # strip the header (it may MENTION it)
     assert "order_send" not in body, "the notebook must never grow a hand"
